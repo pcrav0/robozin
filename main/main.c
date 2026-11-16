@@ -8,6 +8,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
+#include <strings.h>
 
 typedef uint8_t u8;
 typedef uint64_t u64;
@@ -35,6 +37,12 @@ typedef unsigned int uint;
 	X(B, 34) \
 	X(C, 32) \
 	X(D, 35)
+
+#define VEL1_GPIO 25
+#define VEL2_GPIO 26
+
+// output only
+// 25, 26
 
 enum Olho : u8 {
 #define X(T, N) CONCAT(OLHO_, T) = N,
@@ -117,12 +125,12 @@ void app_main(void) {
 			.pull_down_en = GPIO_PULLDOWN_DISABLE,
 			.intr_type = GPIO_INTR_DISABLE});
 
-	while (true) {
-		gpio_set_level(PERNA_1, 0);
-		gpio_set_level(PERNA_2, 0);
-		gpio_set_level(PERNA_3, 0);
-		gpio_set_level(PERNA_4, 0);
+	gpio_set_level(PERNA_1, 0);
+	gpio_set_level(PERNA_2, 0);
+	gpio_set_level(PERNA_3, 0);
+	gpio_set_level(PERNA_4, 0);
 
+	while (true) {
 		if (false) {
 			static u64 loop_count = 0;
 			printf("\nLOOP: %lld\n", loop_count++);
@@ -142,49 +150,61 @@ void app_main(void) {
 
 		char cmd;
 		if (xQueueReceive(blue_msgs, &cmd, 10) == pdPASS) {
-			int a = 0, b = 0, c = 0, d = 0;
+			const u8 acc = 10;
+			static u8 vel = 0;
+
+			u8 op[4] = {0};
 
 			switch (cmd) {
 			case 'S':
-				a = 0;
-				b = 0;
-				c = 0;
-				d = 0;
+				memset(op, 0, sizeof(op));
 				break;
 
 			case 'B':
-				a = 1;
-				b = 0;
-				c = 1;
-				d = 0;
+				op[0] = 1;
+				op[2] = 1;
 				break;
 
 			case 'F':
-				a = 0;
-				b = 1;
-				c = 0;
-				d = 1;
+				op[1] = 1;
+				op[3] = 1;
 				break;
 
 			case 'R':
-				a = 1;
-				b = 0;
-				c = 0;
-				d = 1;
+				op[0] = 1;
+				op[3] = 1;
 				break;
 
 			case 'L':
-				a = 0;
-				b = 1;
-				c = 1;
-				d = 0;
+				op[1] = 1;
+				op[2] = 1;
+				break;
+
+			case 'Y':
+				if (vel < 0xff - acc - 1) vel += acc; // SADD
+				break;
+
+			case 'X':
+			case 'x':
+				if (vel > acc) vel -= acc; // SSUB
+				break;
+
+			default:
+				printf("comando nao identificado: `%c`\n", cmd);
 				break;
 			}
 
-			gpio_set_level(PERNA_1, a);
-			gpio_set_level(PERNA_2, b);
-			gpio_set_level(PERNA_3, c);
-			gpio_set_level(PERNA_4, d);
+			printf("vel = %d\n", vel);
+
+			for (u8 i = 0; i < vel; i++) {
+				gpio_set_level(VEL1_GPIO, i);
+				gpio_set_level(VEL2_GPIO, i);
+			}
+
+			gpio_set_level(PERNA_1, op[0]);
+			gpio_set_level(PERNA_2, op[1]);
+			gpio_set_level(PERNA_3, op[2]);
+			gpio_set_level(PERNA_4, op[3]);
 		}
 
 		vTaskDelay(pdMS_TO_TICKS(200));

@@ -1,6 +1,6 @@
 #include "blue.h"
 
-static const char local_device_name[] = "ESP32_SPP_Server";
+static const char local_device_name[] = "clanker";
 static const esp_spp_mode_t esp_spp_mode = ESP_SPP_MODE_CB;
 static const bool esp_spp_enable_l2cap_ertm = true;
 
