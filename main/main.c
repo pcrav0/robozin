@@ -45,20 +45,27 @@ typedef unsigned int uint;
 #define PERNA_3 12
 #define PERNA_4 13
 
+// nome, gpio
 #define OLHOS \
 	X(A, 33) \
 	X(B, 34) \
 	X(C, 32) \
 	X(D, 35)
 
+#define ORELHA_FRENTE 0
+#define ORELHA_TRAS 1
+
+// indice, nome, trig, echo
+#define ORELHAS \
+	X(ORELHA_FRENTE, A, 5, 18) \
+	X(ORELHA_TRAS, B, 19, 21)
+
+#define ORELHA_PERTO 300
+
 #define VEL1_GPIO 25
 #define VEL2_GPIO 26
 
 #define HC_SR04_TIMEOUT_US 30000
-// #define ORELHA1_TRIG 5
-// #define ORELHA1_ECHO 18
-#define ORELHA1_TRIG 19
-#define ORELHA1_ECHO 21
 
 #define SOUND_SPEED 0.034
 
@@ -85,7 +92,16 @@ const char *olhos_nome[] = {
 
 bool olhos[LENGTH(olhos_nome)] = {false};
 
-u64 orelha[2] = {0};
+static struct Orelha {
+	char nome;
+	u8 trig, echo;
+	u8 perto;
+} orelhas[] = {
+#define X(I, N, T, E) \
+	[I] = {.nome = STRINGFY(N)[0], .trig = T, .echo = E, .perto = false},
+ORELHAS
+#undef X
+};
 
 // Define o número da porta UART a ser usada (UART1)
 #define UART_PORT_NUM UART_NUM_1
@@ -97,32 +113,6 @@ u64 orelha[2] = {0};
 #define UART_RX_PIN GPIO_NUM_3
 // Define o tamanho do buffer de recepção de dados
 #define BUF_SIZE 1024
-
-u64 distancia(void) {
-  gpio_set_level(ORELHA1_TRIG, 0);
-  esp_rom_delay_us(2);
-  gpio_set_level(ORELHA1_TRIG, 1);
-  esp_rom_delay_us(10);
-  gpio_set_level(ORELHA1_TRIG, 0);
-
-  u64 timeout = esp_timer_get_time();
-  while (gpio_get_level(ORELHA1_ECHO) == 0) {
-    if ((esp_timer_get_time() - timeout) > HC_SR04_TIMEOUT_US) {
-      return -1;
-    }
-  }
-
-  u64 start = esp_timer_get_time();
-  while (gpio_get_level(ORELHA1_ECHO) == 1) {
-    if ((esp_timer_get_time() - start) > HC_SR04_TIMEOUT_US) {
-      return -1;
-    }
-  }
-
-  u64 end = esp_timer_get_time();
-
-  return (end - start) * 343 / 2000;
-}
 
 void olho_thread(void *) {
   while (true) {
@@ -136,33 +126,37 @@ void olho_thread(void *) {
 
 void orelha_thread(void *) {
   while (true) {
-	  vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskDelay(pdMS_TO_TICKS(50));
 
-    gpio_set_level(ORELHA1_TRIG, 0);
-    esp_rom_delay_us(2);
-    gpio_set_level(ORELHA1_TRIG, 1);
-    esp_rom_delay_us(10);
-    gpio_set_level(ORELHA1_TRIG, 0);
+    for (u64 i = 0; i < LENGTH(orelhas); i++) {
+	    struct Orelha *it = &orelhas[i];
 
-    u64 timeout = esp_timer_get_time();
-    while (gpio_get_level(ORELHA1_ECHO) == 0) {
-      if ((esp_timer_get_time() - timeout) > HC_SR04_TIMEOUT_US) {
-        orelha[0] = -1;
-        continue;
+      gpio_set_level(it->trig, 0);
+      esp_rom_delay_us(2);
+      gpio_set_level(it->trig, 1);
+      esp_rom_delay_us(10);
+      gpio_set_level(it->trig, 0);
+
+      u64 timeout = esp_timer_get_time();
+      while (gpio_get_level(it->echo) == 0) {
+        if ((esp_timer_get_time() - timeout) > HC_SR04_TIMEOUT_US) {
+          it->perto = false;
+          continue;
+        }
       }
-    }
 
-    u64 start = esp_timer_get_time();
-    while (gpio_get_level(ORELHA1_ECHO) == 1) {
-      if ((esp_timer_get_time() - start) > HC_SR04_TIMEOUT_US) {
-        orelha[0] = -1;
-        continue;
+      u64 start = esp_timer_get_time();
+      while (gpio_get_level(it->echo) == 1) {
+        if ((esp_timer_get_time() - start) > HC_SR04_TIMEOUT_US) {
+          it->perto = false;
+          continue;
+        }
       }
+
+      u64 end = esp_timer_get_time();
+
+      it->perto = (end - start) * 343 / 2000 <= ORELHA_PERTO;
     }
-
-    u64 end = esp_timer_get_time();
-
-    orelha[0] = (end - start) * 343 / 2000;
   }
 }
 
@@ -194,15 +188,17 @@ void app_main(void) {
 			.pull_down_en = GPIO_PULLDOWN_DISABLE,
 			.intr_type = GPIO_INTR_DISABLE});
 
-  gpio_set_direction(ORELHA1_ECHO, GPIO_MODE_INPUT);
-  gpio_set_direction(ORELHA1_TRIG, GPIO_MODE_OUTPUT);
+	for (u64 i = 0; i < LENGTH(orelhas); i++) {
+		struct Orelha it = orelhas[i];
+		gpio_set_direction(it.echo, GPIO_MODE_INPUT);
+		gpio_set_direction(it.trig, GPIO_MODE_OUTPUT);
+		rtc_gpio_set_level(it.trig, 0);
+	}
 
 	gpio_set_level(PERNA_1, 0);
 	gpio_set_level(PERNA_2, 0);
 	gpio_set_level(PERNA_3, 0);
 	gpio_set_level(PERNA_4, 0);
-
-	rtc_gpio_set_level(ORELHA1_TRIG, 0);
 
 	xTaskCreatePinnedToCore(orelha_thread, "orelha", 4096, NULL, 1, NULL, 0);
 	xTaskCreatePinnedToCore(olho_thread, "olho", 4096, NULL, 1, NULL, 1);
@@ -224,7 +220,10 @@ void app_main(void) {
 
 		// orelha
 		if (true) {
-			printf("distancia = %llu\n", orelha[0]);
+			for (u64 i = 0; i < LENGTH(orelhas); i++) {
+				struct Orelha it = orelhas[i];
+				printf("distancia: %c %s\n", it.nome, it.perto ? "perto" : "longe");
+			}
 		}
 
 		// comando
