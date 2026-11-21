@@ -85,6 +85,8 @@ const char *olhos_nome[] = {
 
 bool olhos[LENGTH(olhos_nome)] = {false};
 
+u64 orelha[2] = {0};
+
 // Define o número da porta UART a ser usada (UART1)
 #define UART_PORT_NUM UART_NUM_1
 // Define a taxa de transmissão (baud rate) para a comunicação UART
@@ -120,6 +122,48 @@ u64 distancia(void) {
   u64 end = esp_timer_get_time();
 
   return (end - start) * 343 / 2000;
+}
+
+void olho_thread(void *) {
+  while (true) {
+	  vTaskDelay(pdMS_TO_TICKS(50));
+
+    for (uint i = 0; i < LENGTH(olhos); i++) {
+      olhos[i] = !gpio_get_level(olhos_gpio[i]);
+    }
+  }
+}
+
+void orelha_thread(void *) {
+  while (true) {
+	  vTaskDelay(pdMS_TO_TICKS(50));
+
+    gpio_set_level(ORELHA1_TRIG, 0);
+    esp_rom_delay_us(2);
+    gpio_set_level(ORELHA1_TRIG, 1);
+    esp_rom_delay_us(10);
+    gpio_set_level(ORELHA1_TRIG, 0);
+
+    u64 timeout = esp_timer_get_time();
+    while (gpio_get_level(ORELHA1_ECHO) == 0) {
+      if ((esp_timer_get_time() - timeout) > HC_SR04_TIMEOUT_US) {
+        orelha[0] = -1;
+        continue;
+      }
+    }
+
+    u64 start = esp_timer_get_time();
+    while (gpio_get_level(ORELHA1_ECHO) == 1) {
+      if ((esp_timer_get_time() - start) > HC_SR04_TIMEOUT_US) {
+        orelha[0] = -1;
+        continue;
+      }
+    }
+
+    u64 end = esp_timer_get_time();
+
+    orelha[0] = (end - start) * 343 / 2000;
+  }
 }
 
 void app_main(void) {
@@ -158,26 +202,14 @@ void app_main(void) {
 	gpio_set_level(PERNA_3, 0);
 	gpio_set_level(PERNA_4, 0);
 
-	/* gpio_config(&(gpio_config_t){ */
-	/* 		.pin_bit_mask = 1 << ORELHA1_TRIG, */
-	/* 		.mode = GPIO_MODE_OUTPUT, */
-	/* 		.pull_up_en = GPIO_PULLUP_DISABLE, */
-	/* 		.pull_down_en = GPIO_PULLDOWN_DISABLE, */
-	/* 		.intr_type = GPIO_INTR_DISABLE}); */
-
-	/* gpio_config(&(gpio_config_t){ */
-	/* 		.pin_bit_mask = 1 << ORELHA1_ECHO, */
-	/* 		.mode = GPIO_MODE_INPUT, */
-	/* 		.pull_up_en = GPIO_PULLUP_DISABLE, */
-	/* 		.pull_down_en = GPIO_PULLDOWN_DISABLE, */
-	/* 		.intr_type = GPIO_INTR_DISABLE}); */
-
 	rtc_gpio_set_level(ORELHA1_TRIG, 0);
 
-	// xTimerCreate("Timer", (500 / portTICK_PERIOD_MS), pdTRUE, (void *)0, vTimerCallback);
+	xTaskCreatePinnedToCore(orelha_thread, "orelha", 4096, NULL, 1, NULL, 0);
+	xTaskCreatePinnedToCore(olho_thread, "olho", 4096, NULL, 1, NULL, 1);
 
 	while (true) {
-		if (false) {
+		// olho
+		if (true) {
 			static u64 loop_count = 0;
 			printf("\nLOOP: %lld\n", loop_count++);
 
@@ -190,13 +222,9 @@ void app_main(void) {
 			gpio_set_level(PISCA_GPIO, loop_count % piscadas == 0);
 		}
 
-		for (uint i = 0; i < LENGTH(olhos); i++) {
-			olhos[i] = !gpio_get_level(olhos_gpio[i]);
-		}
-
 		// orelha
 		if (true) {
-			printf("distancia = %lld\n", distancia());
+			printf("distancia = %llu\n", orelha[0]);
 		}
 
 		// comando
@@ -257,6 +285,6 @@ void app_main(void) {
 			gpio_set_level(PERNA_4, op[3]);
 		}
 
-		vTaskDelay(pdMS_TO_TICKS(200));
+		vTaskDelay(pdMS_TO_TICKS(50));
 	}
 }
