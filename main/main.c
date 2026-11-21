@@ -10,6 +10,19 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include "driver/rtc_io.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "driver/gpio.h"
+#include "esp_timer.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_rom_sys.h"
 
 typedef uint8_t u8;
 typedef uint64_t u64;
@@ -40,6 +53,14 @@ typedef unsigned int uint;
 
 #define VEL1_GPIO 25
 #define VEL2_GPIO 26
+
+#define HC_SR04_TIMEOUT_US 30000
+// #define ORELHA1_TRIG 5
+// #define ORELHA1_ECHO 18
+#define ORELHA1_TRIG 19
+#define ORELHA1_ECHO 21
+
+#define SOUND_SPEED 0.034
 
 // output only
 // 25, 26
@@ -75,29 +96,33 @@ bool olhos[LENGTH(olhos_nome)] = {false};
 // Define o tamanho do buffer de recepção de dados
 #define BUF_SIZE 1024
 
-void setup_uart_1() {
-	// Estrutura de configuração da UART
-	uart_config_t uart_config = {
-		.baud_rate = UART_BAUD_RATE,           // Define a taxa de transmissão (baud rate)
-		.data_bits = UART_DATA_8_BITS,         // Define o número de bits de dados (8 bits)
-		.parity = UART_PARITY_ODD,         // Define a paridade (sem paridade)
-		.stop_bits = UART_STOP_BITS_1,         // Define o número de bits de parada (1 bit)
-		.flow_ctrl = UART_HW_FLOWCTRL_DISABLE, // Desabilita o controle de fluxo por hardware
-	};
+u64 distancia(void) {
+  gpio_set_level(ORELHA1_TRIG, 0);
+  esp_rom_delay_us(2);
+  gpio_set_level(ORELHA1_TRIG, 1);
+  esp_rom_delay_us(10);
+  gpio_set_level(ORELHA1_TRIG, 0);
 
-	// Configura a UART com os parâmetros definidos na estrutura uart_config
-	uart_param_config(UART_PORT_NUM, &uart_config);
+  u64 timeout = esp_timer_get_time();
+  while (gpio_get_level(ORELHA1_ECHO) == 0) {
+    if ((esp_timer_get_time() - timeout) > HC_SR04_TIMEOUT_US) {
+      return -1;
+    }
+  }
 
-	// Define os pinos para TX e RX, e define que os outros pinos (RTS e CTS) não serão usados
-	uart_set_pin(UART_PORT_NUM, UART_TX_PIN, UART_RX_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+  u64 start = esp_timer_get_time();
+  while (gpio_get_level(ORELHA1_ECHO) == 1) {
+    if ((esp_timer_get_time() - start) > HC_SR04_TIMEOUT_US) {
+      return -1;
+    }
+  }
 
-	// Instala o driver da UART, definindo o tamanho do buffer de recepção e transmissão
-	uart_driver_install(UART_PORT_NUM, BUF_SIZE * 2, 0, 0, NULL, 0);
+  u64 end = esp_timer_get_time();
+
+  return (end - start) * 343 / 2000;
 }
 
 void app_main(void) {
-	// setup_uart_1();
-
 	b_start();
 
 	gpio_config(&(gpio_config_t){
@@ -125,10 +150,31 @@ void app_main(void) {
 			.pull_down_en = GPIO_PULLDOWN_DISABLE,
 			.intr_type = GPIO_INTR_DISABLE});
 
+  gpio_set_direction(ORELHA1_ECHO, GPIO_MODE_INPUT);
+  gpio_set_direction(ORELHA1_TRIG, GPIO_MODE_OUTPUT);
+
 	gpio_set_level(PERNA_1, 0);
 	gpio_set_level(PERNA_2, 0);
 	gpio_set_level(PERNA_3, 0);
 	gpio_set_level(PERNA_4, 0);
+
+	/* gpio_config(&(gpio_config_t){ */
+	/* 		.pin_bit_mask = 1 << ORELHA1_TRIG, */
+	/* 		.mode = GPIO_MODE_OUTPUT, */
+	/* 		.pull_up_en = GPIO_PULLUP_DISABLE, */
+	/* 		.pull_down_en = GPIO_PULLDOWN_DISABLE, */
+	/* 		.intr_type = GPIO_INTR_DISABLE}); */
+
+	/* gpio_config(&(gpio_config_t){ */
+	/* 		.pin_bit_mask = 1 << ORELHA1_ECHO, */
+	/* 		.mode = GPIO_MODE_INPUT, */
+	/* 		.pull_up_en = GPIO_PULLUP_DISABLE, */
+	/* 		.pull_down_en = GPIO_PULLDOWN_DISABLE, */
+	/* 		.intr_type = GPIO_INTR_DISABLE}); */
+
+	rtc_gpio_set_level(ORELHA1_TRIG, 0);
+
+	// xTimerCreate("Timer", (500 / portTICK_PERIOD_MS), pdTRUE, (void *)0, vTimerCallback);
 
 	while (true) {
 		if (false) {
@@ -148,6 +194,12 @@ void app_main(void) {
 			olhos[i] = !gpio_get_level(olhos_gpio[i]);
 		}
 
+		// orelha
+		if (true) {
+			printf("distancia = %lld\n", distancia());
+		}
+
+		// comando
 		char cmd;
 		if (xQueueReceive(blue_msgs, &cmd, 10) == pdPASS) {
 			const u8 acc = 10;
@@ -196,10 +248,8 @@ void app_main(void) {
 
 			printf("vel = %d\n", vel);
 
-			for (u8 i = 0; i < vel; i++) {
-				gpio_set_level(VEL1_GPIO, i);
-				gpio_set_level(VEL2_GPIO, i);
-			}
+			gpio_set_level(VEL1_GPIO, vel);
+			gpio_set_level(VEL2_GPIO, vel);
 
 			gpio_set_level(PERNA_1, op[0]);
 			gpio_set_level(PERNA_2, op[1]);
