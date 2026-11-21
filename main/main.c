@@ -45,20 +45,20 @@ typedef unsigned int uint;
 #define PERNA_3 12
 #define PERNA_4 13
 
-// nome, gpio
+// nome, gpio, direcao
 #define OLHOS \
-	X(A, 33) \
-	X(B, 34) \
-	X(C, 32) \
-	X(D, 35)
+	X(A, 33, FRENTE) \
+	X(B, 34, TRAS) \
+	X(C, 32, DIREITA) \
+	X(D, 35, ESQUERDA)
 
 #define ORELHA_FRENTE 0
 #define ORELHA_TRAS 1
 
-// indice, nome, trig, echo
+// nome, trig, echo, direcao
 #define ORELHAS \
-	X(ORELHA_FRENTE, A, 5, 18) \
-	X(ORELHA_TRAS, B, 19, 21)
+	X(A, 5, 18, FRENTE) \
+	X(B, 19, 21, TRAS)
 
 #define ORELHA_PERTO 300
 
@@ -69,11 +69,15 @@ typedef unsigned int uint;
 
 #define SOUND_SPEED 0.034
 
-// output only
-// 25, 26
+enum Direcao : u8 {
+	FRENTE   = 1 << 0,
+	TRAS     = 1 << 1,
+	DIREITA  = 1 << 2,
+	ESQUERDA = 1 << 3,
+};
 
 enum Olho : u8 {
-#define X(T, N) CONCAT(OLHO_, T) = N,
+#define X(T, N, ...) CONCAT(OLHO_, T) = N,
 OLHOS
 #undef X
 };
@@ -90,15 +94,22 @@ const char *olhos_nome[] = {
 #undef X
 };
 
+enum Direcao olhos_direcao[] = {
+#define X(T, G, D) D,
+	OLHOS
+#undef X
+};
+
 bool olhos[LENGTH(olhos_nome)] = {false};
 
 static struct Orelha {
 	char nome;
 	u8 trig, echo;
 	u8 perto;
+	enum Direcao direcao;
 } orelhas[] = {
-#define X(I, N, T, E) \
-	[I] = {.nome = STRINGFY(N)[0], .trig = T, .echo = E, .perto = false},
+#define X(N, T, E, D)	  \
+	{.nome = STRINGFY(N)[0], .trig = T, .echo = E, .perto = false, .direcao = D},
 ORELHAS
 #undef X
 };
@@ -200,7 +211,7 @@ void app_main(void) {
 	gpio_set_level(PERNA_3, 0);
 	gpio_set_level(PERNA_4, 0);
 
-	xTaskCreatePinnedToCore(orelha_thread, "orelha", 4096, NULL, 1, NULL, 0);
+	xTaskCreatePinnedToCore(orelha_thread, "orelha", 4096, NULL, 1, NULL, 1);
 	xTaskCreatePinnedToCore(olho_thread, "olho", 4096, NULL, 1, NULL, 1);
 
 	while (true) {
