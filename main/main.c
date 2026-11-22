@@ -11,6 +11,7 @@
 #include <string.h>
 #include <strings.h>
 #include "driver/rtc_io.h"
+#include <assert.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -70,10 +71,11 @@ typedef unsigned int uint;
 #define SOUND_SPEED 0.034
 
 enum Direcao : u8 {
-	FRENTE   = 1 << 0,
-	TRAS     = 1 << 1,
-	DIREITA  = 1 << 2,
-	ESQUERDA = 1 << 3,
+	PARADO,
+	FRENTE,
+	TRAS,
+	DIREITA,
+	ESQUERDA,
 };
 
 enum Olho : u8 {
@@ -171,6 +173,62 @@ void orelha_thread(void *) {
   }
 }
 
+enum Estado : u8 {
+	NORMAL,
+	PROCURAR,
+	ATACAR,
+	FUGIR,
+};
+
+const char *estado_nome(enum Estado estado) {
+	switch (estado) {
+	case NORMAL: return "NORMAL";
+	case PROCURAR: return "PROCURAR";
+	case ATACAR: return "ATACAR";
+	case FUGIR: return "FUGIR";
+	default:
+		assert(false);
+	}
+}
+
+struct {
+	enum Estado tipo;
+	u64 tempo;
+	enum Direcao direcao_x;
+	enum Direcao direcao_y;
+} estado = {.tipo = NORMAL};
+
+u8 movimento_mapa[][4] = {
+	[PARADO]   = {0, 0, 0, 0},
+	[FRENTE]   = {0, 1, 1, 0},
+	[TRAS]     = {1, 0, 0, 1},
+	[DIREITA]   = {0, 1, 0, 1},
+	[ESQUERDA] = {1, 0, 1, 0},
+};
+
+const char *movimento_nome(enum Direcao dir) {
+	switch (dir) {
+	case PARADO: return "PARADO";
+	case FRENTE: return "FRENTE";
+	case TRAS: return "TRAS";
+	case ESQUERDA: return "ESQUERDA";
+	case DIREITA: return "DIREITA";
+	default:
+		assert(false);
+	}
+}
+
+void mover(enum Direcao dir) {
+	printf("direcao: %s\n", movimento_nome(dir));
+
+	gpio_set_level(PERNA_1, movimento_mapa[dir][0]);
+	gpio_set_level(PERNA_2, movimento_mapa[dir][1]);
+	gpio_set_level(PERNA_3, movimento_mapa[dir][2]);
+	gpio_set_level(PERNA_4, movimento_mapa[dir][3]);
+
+	vTaskDelay(pdMS_TO_TICKS(50));
+}
+
 void app_main(void) {
 	b_start();
 
@@ -218,12 +276,12 @@ void app_main(void) {
 		// olho
 		if (true) {
 			static u64 loop_count = 0;
-			printf("\nLOOP: %lld\n", loop_count++);
+			//printf("\nLOOP: %lld\n", loop_count++);
 
 			uint piscadas = 1;
 			for (uint i = 0; i < LENGTH(olhos); i++) {
 				piscadas += olhos[i];
-				printf("%s: %s\n", olhos_nome[i], olhos[i] ? "<0>" : "---");
+				//printf("%s: %s\n", olhos_nome[i], olhos[i] ? "<0>" : "---");
 			}
 
 			gpio_set_level(PISCA_GPIO, loop_count % piscadas == 0);
@@ -233,68 +291,134 @@ void app_main(void) {
 		if (true) {
 			for (u64 i = 0; i < LENGTH(orelhas); i++) {
 				struct Orelha it = orelhas[i];
-				printf("distancia: %c %s\n", it.nome, it.perto ? "perto" : "longe");
+				//printf("distancia: %c %s\n", it.nome, it.perto ? "perto" : "longe");
 			}
 		}
 
 		// comando
-		char cmd;
-		if (xQueueReceive(blue_msgs, &cmd, 10) == pdPASS) {
-			const u8 acc = 10;
-			static u8 vel = 0;
+		if (false) {
+			char cmd;
+			if (xQueueReceive(blue_msgs, &cmd, 10) == pdPASS) {
+				const u8 acc = 10;
+				static u8 vel = 0;
 
-			u8 op[4] = {0};
+				enum Direcao dir = 0;
 
-			switch (cmd) {
-			case 'S':
-				memset(op, 0, sizeof(op));
-				break;
+				switch (cmd) {
+				case 'S':
+					dir = PARADO;
+					break;
 
-			case 'B':
-				op[0] = 1;
-				op[2] = 1;
-				break;
+				case 'F':
+					dir = FRENTE;
+					break;
 
-			case 'F':
-				op[1] = 1;
-				op[3] = 1;
-				break;
+				case 'B':
+					dir = TRAS;
+					break;
 
-			case 'R':
-				op[0] = 1;
-				op[3] = 1;
-				break;
+				case 'R':
+					dir = DIREITA;
+					break;
 
-			case 'L':
-				op[1] = 1;
-				op[2] = 1;
-				break;
+				case 'L':
+					dir = ESQUERDA;
+					break;
 
-			case 'Y':
-				if (vel < 0xff - acc - 1) vel += acc; // SADD
-				break;
+				case 'Y':
+					if (vel < 0xff - acc - 1) vel += acc; // SADD
+					break;
 
-			case 'X':
-			case 'x':
-				if (vel > acc) vel -= acc; // SSUB
-				break;
+				case 'X':
+				case 'x':
+					if (vel > acc) vel -= acc; // SSUB
+					break;
 
-			default:
-				printf("comando nao identificado: `%c`\n", cmd);
-				break;
+				default:
+					printf("comando nao identificado: `%c`\n", cmd);
+					break;
+				}
+
+				// printf("vel = %d\n", vel);
+
+				gpio_set_level(VEL1_GPIO, vel);
+				gpio_set_level(VEL2_GPIO, vel);
+
+				mover(dir);
+			}
+		} else {
+			printf("estado: %s\n", estado_nome(estado.tipo));
+
+			switch (estado.tipo) {
+			case NORMAL: {
+				for (uint i = 0; i < LENGTH(olhos); i++) {
+					if (olhos[i]) {
+						estado.tipo = FUGIR;
+						estado.tempo = 10;
+						break;
+					}
+				}
+
+				if (estado.tipo == NORMAL) {
+					estado.tipo = PROCURAR;
+					break;
+				}
+
+				if (olhos[0])
+					estado.direcao_x = FRENTE;
+				else if (olhos[2])
+					estado.direcao_x = TRAS;
+
+				if (olhos[1])
+					estado.direcao_y = DIREITA;
+				else if (olhos[3])
+					estado.direcao_y = ESQUERDA;
+			} break;
+
+			case PROCURAR: {
+				if (estado.direcao_x == PARADO) {
+					estado.direcao_x = rand() % 2 == 0 ? FRENTE : TRAS;
+				}
+				if (estado.direcao_y == PARADO) {
+					estado.direcao_y = rand() % 2 == 0 ? DIREITA : ESQUERDA;
+				}
+
+				mover(estado.direcao_y);
+				mover(estado.direcao_x);
+
+				for (u64 i = 0; i < LENGTH(orelhas); i++) {
+					struct Orelha it = orelhas[i];
+					if (it.perto) {
+						estado.tipo = ATACAR;
+						estado.direcao_x = it.direcao;
+						break;
+					}
+				}
+
+				if (estado.tipo == PROCURAR)
+					estado.tipo = NORMAL;
+			} break;
+			case ATACAR: {
+				mover(estado.direcao_x);
+				estado.direcao_x = estado.direcao_x == FRENTE ? TRAS : FRENTE;
+				estado.tipo = NORMAL;
+			} break;
+
+			case FUGIR: {
+				for (u64 i = 0; i < LENGTH(olhos); i++) {
+					if (olhos[i]) {
+						mover(olhos_direcao[i]);
+					}
+				}
+
+				if (estado.tempo-- == 0)
+					estado.tipo = NORMAL;
+			} break;
 			}
 
-			printf("vel = %d\n", vel);
-
-			gpio_set_level(VEL1_GPIO, vel);
-			gpio_set_level(VEL2_GPIO, vel);
-
-			gpio_set_level(PERNA_1, op[0]);
-			gpio_set_level(PERNA_2, op[1]);
-			gpio_set_level(PERNA_3, op[2]);
-			gpio_set_level(PERNA_4, op[3]);
+			mover(PARADO);
 		}
 
-		vTaskDelay(pdMS_TO_TICKS(50));
+		vTaskDelay(pdMS_TO_TICKS(1000));
 	}
 }
