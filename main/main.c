@@ -12,6 +12,7 @@
 #include <strings.h>
 #include "driver/rtc_io.h"
 #include <assert.h>
+#include <time.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,6 +42,8 @@ typedef unsigned int uint;
 
 #define PISCA_GPIO LED_INTERNO
 
+#define VIRAR_TEMPO 50
+
 #define PERNA_1 4
 #define PERNA_2 16
 #define PERNA_3 12
@@ -48,10 +51,11 @@ typedef unsigned int uint;
 
 // nome, gpio, direcao
 #define OLHOS \
-	X(A, 33, FRENTE) \
 	X(B, 34, TRAS) \
-	X(C, 32, DIREITA) \
-	X(D, 35, ESQUERDA)
+	X(D, 35, FRENTE)
+
+//	X(A, 33, FRENTE)
+//	X(C, 32, DIREITA)
 
 #define ORELHA_FRENTE 0
 #define ORELHA_TRAS 1
@@ -129,7 +133,7 @@ ORELHAS
 
 void olho_thread(void *) {
   while (true) {
-	  vTaskDelay(pdMS_TO_TICKS(50));
+	  vTaskDelay(1);
 
     for (uint i = 0; i < LENGTH(olhos); i++) {
       olhos[i] = !gpio_get_level(olhos_gpio[i]);
@@ -139,7 +143,7 @@ void olho_thread(void *) {
 
 void orelha_thread(void *) {
   while (true) {
-    vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskDelay(1);
 
     for (u64 i = 0; i < LENGTH(orelhas); i++) {
 	    struct Orelha *it = &orelhas[i];
@@ -168,7 +172,8 @@ void orelha_thread(void *) {
 
       u64 end = esp_timer_get_time();
 
-      it->perto = (end - start) * 343 / 2000 <= ORELHA_PERTO;
+      u64 distancia = (end - start) * 343 / 2000;
+      it->perto = distancia <= ORELHA_PERTO;
     }
   }
 }
@@ -202,7 +207,7 @@ u8 movimento_mapa[][4] = {
 	[PARADO]   = {0, 0, 0, 0},
 	[FRENTE]   = {0, 1, 1, 0},
 	[TRAS]     = {1, 0, 0, 1},
-	[DIREITA]   = {0, 1, 0, 1},
+	[DIREITA]  = {0, 1, 0, 1},
 	[ESQUERDA] = {1, 0, 1, 0},
 };
 
@@ -225,11 +230,11 @@ void mover(enum Direcao dir) {
 	gpio_set_level(PERNA_2, movimento_mapa[dir][1]);
 	gpio_set_level(PERNA_3, movimento_mapa[dir][2]);
 	gpio_set_level(PERNA_4, movimento_mapa[dir][3]);
-
-	vTaskDelay(pdMS_TO_TICKS(50));
 }
 
 void app_main(void) {
+	srand(time(NULL));
+
 	b_start();
 
 	gpio_config(&(gpio_config_t){
@@ -272,9 +277,12 @@ void app_main(void) {
 	xTaskCreatePinnedToCore(orelha_thread, "orelha", 4096, NULL, 1, NULL, 1);
 	xTaskCreatePinnedToCore(olho_thread, "olho", 4096, NULL, 1, NULL, 1);
 
+	// pausa de 5s do comeco
+	if (false) vTaskDelay(pdMS_TO_TICKS(5000));
+
 	while (true) {
 		// olho
-		if (true) {
+		if (false) {
 			static u64 loop_count = 0;
 			//printf("\nLOOP: %lld\n", loop_count++);
 
@@ -353,8 +361,10 @@ void app_main(void) {
 			case NORMAL: {
 				for (uint i = 0; i < LENGTH(olhos); i++) {
 					if (olhos[i]) {
+						printf("olho: %s\n", olhos_nome[i]);
 						estado.tipo = FUGIR;
-						estado.tempo = 10;
+						estado.direcao_x = olhos_direcao[i];
+						estado.tempo = 2;
 						break;
 					}
 				}
@@ -363,29 +373,9 @@ void app_main(void) {
 					estado.tipo = PROCURAR;
 					break;
 				}
-
-				if (olhos[0])
-					estado.direcao_x = FRENTE;
-				else if (olhos[2])
-					estado.direcao_x = TRAS;
-
-				if (olhos[1])
-					estado.direcao_y = DIREITA;
-				else if (olhos[3])
-					estado.direcao_y = ESQUERDA;
 			} break;
 
 			case PROCURAR: {
-				if (estado.direcao_x == PARADO) {
-					estado.direcao_x = rand() % 2 == 0 ? FRENTE : TRAS;
-				}
-				if (estado.direcao_y == PARADO) {
-					estado.direcao_y = rand() % 2 == 0 ? DIREITA : ESQUERDA;
-				}
-
-				mover(estado.direcao_y);
-				mover(estado.direcao_x);
-
 				for (u64 i = 0; i < LENGTH(orelhas); i++) {
 					struct Orelha it = orelhas[i];
 					if (it.perto) {
@@ -395,30 +385,37 @@ void app_main(void) {
 					}
 				}
 
-				if (estado.tipo == PROCURAR)
-					estado.tipo = NORMAL;
+				if (estado.tipo != PROCURAR) break;
+
+				if (estado.direcao_x == PARADO) {
+					estado.direcao_x = rand() % 2 == 0 ? FRENTE : TRAS;
+				}
+				if (estado.direcao_y == PARADO) {
+					estado.direcao_y = rand() % 2 == 0 ? DIREITA : ESQUERDA;
+				}
+
+				mover(estado.direcao_y);
+				vTaskDelay(pdMS_TO_TICKS(VIRAR_TEMPO));
+				mover(estado.direcao_x);
+				vTaskDelay(pdMS_TO_TICKS(VIRAR_TEMPO));
+
+				estado.tipo = NORMAL;
 			} break;
 			case ATACAR: {
 				mover(estado.direcao_x);
-				estado.direcao_x = estado.direcao_x == FRENTE ? TRAS : FRENTE;
+				vTaskDelay(pdMS_TO_TICKS(VIRAR_TEMPO));
 				estado.tipo = NORMAL;
 			} break;
 
 			case FUGIR: {
-				for (u64 i = 0; i < LENGTH(olhos); i++) {
-					if (olhos[i]) {
-						mover(olhos_direcao[i]);
-					}
-				}
+				mover(estado.direcao_x);
+				vTaskDelay(pdMS_TO_TICKS(VIRAR_TEMPO*2));
 
-				if (estado.tempo-- == 0)
-					estado.tipo = NORMAL;
+				estado.tipo = NORMAL;
 			} break;
 			}
-
-			mover(PARADO);
 		}
 
-		vTaskDelay(pdMS_TO_TICKS(1000));
+		// vTaskDelay(pdMS_TO_TICKS(VIRAR_TEMPO));
 	}
 }
