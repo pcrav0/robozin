@@ -278,13 +278,20 @@ void app_main(void) {
 	xTaskCreatePinnedToCore(olho_thread, "olho", 4096, NULL, 1, NULL, 1);
 
 	// pausa de 5s do comeco
-	if (false) vTaskDelay(pdMS_TO_TICKS(5000));
+	if (true) vTaskDelay(pdMS_TO_TICKS(4800));
 
 	while (true) {
+		if (true) {
+			static u64 loop_count = 0;
+			static u8 b = false;
+			if (loop_count++ % 4 == 0)
+				gpio_set_level(PISCA_GPIO, (b = !b));
+		}
+
 		// olho
 		if (false) {
 			static u64 loop_count = 0;
-			//printf("\nLOOP: %lld\n", loop_count++);
+			printf("\nLOOP: %lld\n", loop_count++);
 
 			uint piscadas = 1;
 			for (uint i = 0; i < LENGTH(olhos); i++) {
